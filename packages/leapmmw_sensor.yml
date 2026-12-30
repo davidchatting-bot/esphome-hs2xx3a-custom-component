@@ -11,6 +11,28 @@ esphome:
   name: ${device_name}
   includes:
     - ${header_file}
+  on_boot:
+    priority: -100
+    then:
+      # Once per device (flag kept in flash): make the sensor start by itself at
+      # power-up ("sensorCfgStart 1", DFRobot SEN0395 wiki). Some units reset
+      # themselves periodically ("main.c line:232 / reset system") and otherwise
+      # come back stopped. Delayed so it runs after the startup commands above.
+      - if:
+          condition:
+            lambda: 'return !id(leapmmw_autostart_done);'
+          then:
+            - delay: 15s
+            - uart.write: "\r\nsensorStop\r\n"   # leading CRLF: the sensor can drop the first byte after idle
+            - delay: 1s
+            - uart.write: "sensorCfgStart 1\r\n"
+            - delay: 1s
+            - uart.write: "saveCfg 0x45670123 0xCDEF89AB 0x956128C6 0xDF54AC89\r\n"
+            - delay: 2s
+            - uart.write: "\r\nsensorStart\r\n"
+            - globals.set:
+                id: leapmmw_autostart_done
+                value: 'true'
 
 external_components:
   - source:
@@ -96,13 +118,23 @@ sensor:
     id: num_targets # do not change
     accuracy_decimals: 0
 
-  - platform: custom
-    lambda: |-
+# ESPHome 2026.3+ removed App.register_component(); register via custom_component
+# instead (per robertklep/esphome-custom-component README). Local change.
+custom_component:
+  - lambda: |-
       auto s = new leapmmw(id(uart_bus));
-      App.register_component(s);
-      return {};
-    sensors:
-      
+      return {s};
+    components:
+      - id: leapmmw_component
+
+# ESPHome 2026.3+ only calls loop() on components registered with their concrete
+# type; custom_component registers the reader as a plain Component, so its loop()
+# (which reads the sensor) would never run. Call it here instead.
+interval:
+  - interval: 10ms
+    then:
+      - lambda: 'id(leapmmw_component)->loop();'
+
 switch:
   - platform: safe_mode
     name: use_safe_mode
@@ -111,6 +143,7 @@ switch:
     name: show_target_stats
     id: show_target_stats
     optimistic: true
+    restore_mode: ALWAYS_ON   # local change: publish per-target distance/SNR by default
     internal: true
     on_turn_off:
       - lambda: 'return clearTargets();'
@@ -306,6 +339,10 @@ button:
       - switch.turn_on: mmwave_sensor
 
 globals:
+  - id: leapmmw_autostart_done
+    type: bool
+    restore_value: true
+    initial_value: 'false'
   - id: distance_global
     type: float
   - id: latency_global

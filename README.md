@@ -1,3 +1,12 @@
+> **Fork of [hjmcnew/esphome-hs2xx3a-custom-component](https://github.com/hjmcnew/esphome-hs2xx3a-custom-component)** (archived 2025-12-30), updated to build and run on current ESPHome (tested with 2026.12.3, ESP32, ESP-IDF framework) with a DFRobot SEN0395 (firmware `JYSJ_02.08.07.010706`). Changes, all in `packages/leapmmw_sensor.yml`:
+>
+> - **Component registration:** ESPHome 2026.3 removed `App.register_component()`. The reader is now registered through `custom_component:` with an id, as the [custom component shim's README](https://github.com/robertklep/esphome-custom-component) describes.
+> - **The reader's `loop()` is called from a 10 ms `interval`.** ESPHome only calls `loop()` on components registered with their own type, and `custom_component` registers the reader as a plain `Component`, so without this nothing is ever read from the sensor.
+> - **Per-target distance and SNR publish by default** (`show_target_stats` is `ALWAYS_ON`).
+> - **One-time `sensorCfgStart 1` at first boot** (remembered in flash), so the sensor starts by itself after power-up. Some units reset themselves periodically (`main.c line:232` / `reset system`) and otherwise come back stopped.
+>
+> To use this fork, point the package `url` below at `https://github.com/davidchatting-bot/esphome-hs2xx3a-custom-component` (`ref: release`).
+
 ## This repo houses development of a custom component to support the LeapMMW HS2xx3A series of mmWave sensors, also branded as the DFRobot sen0395.
 
 ### Installation:
