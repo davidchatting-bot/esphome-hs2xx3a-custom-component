@@ -6,6 +6,9 @@ substitutions:
   ##
   gpio_pin: GPIO23
   header_file: leapmmw_sensor.h
+  # Seconds between $JYRPO target reports (leapMMW setUartOutput par4: 0.025-1500);
+  # the sensor also reports immediately when targets change.
+  target_output_period: "2"
 
 esphome:
   name: ${device_name}
@@ -355,7 +358,7 @@ script:
     then:
       - uart.write: "setUartOutput 1 0"
       - delay: 1s
-      - uart.write: "setUartOutput 2 1 1 2"
+      - uart.write: "setUartOutput 2 1 1 ${target_output_period}"
       - delay: 1s
       - uart.write: "saveConfig"
       - delay: 3s 

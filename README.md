@@ -3,6 +3,7 @@
 > - **Component registration:** ESPHome 2026.3 removed `App.register_component()`. The reader is now registered through `custom_component:` with an id, as the [custom component shim's README](https://github.com/robertklep/esphome-custom-component) describes.
 > - **The reader's `loop()` is called from a 10 ms `interval`.** ESPHome only calls `loop()` on components registered with their own type, and `custom_component` registers the reader as a plain `Component`, so without this nothing is ever read from the sensor.
 > - **Per-target distance and SNR publish by default** (`show_target_stats` is `ALWAYS_ON`).
+> - **`target_output_period` substitution** (default `"2"`, as before): seconds between target reports, sent as `setUartOutput 2 1 1 <period>`. The leapMMW manual allows 0.025-1500 s.
 > - **One-time `sensorCfgStart 1` at first boot** (remembered in flash), so the sensor starts by itself after power-up. Some units reset themselves periodically (`main.c line:232` / `reset system`) and otherwise come back stopped.
 >
 > To use this fork, point the package `url` below at `https://github.com/davidchatting-bot/esphome-hs2xx3a-custom-component` (`ref: release`).
