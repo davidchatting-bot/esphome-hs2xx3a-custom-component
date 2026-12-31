@@ -18,37 +18,55 @@ void publishTarget(std::string idx, float dist, float snr) {
     }
   }
 };
-// Closest target, computed once per complete $JYRPO frame (one line per target;
-// the frame ends at the line whose target number equals the target count).
-static float frame_closest = NAN, frame_closest_snr = NAN;
-static uint32_t last_frame_ms = 0;
-static bool closest_cleared = true;
-static std::vector<float> closest_history;   // for the optional median
+// Single tracked target, updated once per complete $JYRPO report (one line per target;
+// the report ends at the line whose target number equals the target count).
+// The track starts on the nearest target, then follows the target nearest to where it
+// was, if it moved no more than track_gate_m since the last report. After track_hold
+// reports with nothing inside the gate, the track is dropped and restarts on the nearest.
+static std::vector<std::pair<float, float>> report_targets;   // (distance, SNR) in this report
+static float tracked = NAN, tracked_snr = NAN;
+static int track_missed = 0;
+static uint32_t last_report_ms = 0;
+static bool tracked_cleared = true;
+static std::vector<float> tracked_history;   // for the optional median
 
-static void publishClosest() {
-  float d = frame_closest;
-  if (std::isnan(d)) {                         // every target filtered out
-    closest_history.clear();
-  } else {
-    closest_history.push_back(d);
-    while ((int) closest_history.size() > std::max(1, id(closest_median_window))) closest_history.erase(closest_history.begin());
-    std::vector<float> sorted = closest_history;
-    std::sort(sorted.begin(), sorted.end());
-    size_t n = sorted.size();
-    d = (n % 2) ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0f;
+static void updateTrack() {
+  if (report_targets.empty()) return;                     // every target filtered out
+  float nearest = NAN, nearest_snr = NAN;                  // to the sensor
+  float match = NAN, match_snr = NAN;                      // to the current track
+  for (auto &t : report_targets) {
+    if (std::isnan(nearest) || t.first < nearest) { nearest = t.first; nearest_snr = t.second; }
+    if (!std::isnan(tracked) && (std::isnan(match) || fabsf(t.first - tracked) < fabsf(match - tracked))) {
+      match = t.first; match_snr = t.second;
+    }
   }
-  id(closest_target_distance).publish_state(d);
-  id(closest_target_snr).publish_state(std::isnan(frame_closest) ? NAN : frame_closest_snr);
-  closest_cleared = false;
+  if (!std::isnan(match) && fabsf(match - tracked) <= id(track_gate_m)) {
+    tracked = match; tracked_snr = match_snr; track_missed = 0;
+  } else if (!std::isnan(tracked) && ++track_missed < std::max(1, id(track_hold))) {
+    return;                                                // keep the track, publish nothing new
+  } else {
+    tracked = nearest; tracked_snr = nearest_snr; track_missed = 0;   // start a new track
+    tracked_history.clear();                               // don't blend two targets in the median
+  }
+  tracked_history.push_back(tracked);
+  while ((int) tracked_history.size() > std::max(1, id(target_median_window))) tracked_history.erase(tracked_history.begin());
+  std::vector<float> sorted = tracked_history;
+  std::sort(sorted.begin(), sorted.end());
+  size_t n = sorted.size();
+  float d = (n % 2) ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0f;
+  id(tracked_target_distance).publish_state(d);
+  id(tracked_target_snr).publish_state(tracked_snr);
+  tracked_cleared = false;
 }
 
-// Called periodically: no $JYRPO frame for a while means no targets (the sensor sends nothing then).
-static void expireClosest() {
-  if (!closest_cleared && millis() - last_frame_ms > (uint32_t) id(closest_timeout_ms)) {
-    closest_history.clear();
-    id(closest_target_distance).publish_state(NAN);
-    id(closest_target_snr).publish_state(NAN);
-    closest_cleared = true;
+// Called periodically: no $JYRPO report for a while means no targets (the sensor sends nothing then).
+static void expireTrack() {
+  if (!tracked_cleared && millis() - last_report_ms > (uint32_t) id(target_timeout_ms)) {
+    tracked = NAN; tracked_snr = NAN; track_missed = 0;
+    tracked_history.clear();
+    id(tracked_target_distance).publish_state(NAN);
+    id(tracked_target_snr).publish_state(NAN);
+    tracked_cleared = true;
   }
 }
 
@@ -155,19 +173,16 @@ class leapmmw : public Component, public UARTDevice {
             // zero null targets
             for(int i = parse_number<int>(v[0]).value() +1 ; i < 9; i++) publishTarget(to_string(i), 0, 0);
           }
-          // Closest target across the frame (all targets, not just the first four).
+          // Collect this report's targets; update the track when the report is complete.
           int total = parse_number<int>(v[0]).value_or(0);
           int idx = parse_number<int>(v[1]).value_or(0);
           float dist = parse_number<float>(v[2]).value_or(NAN);
           float snr = v.size() > 4 ? parse_number<float>(v[4]).value_or(NAN) : NAN;
-          if (idx == 1) { frame_closest = NAN; frame_closest_snr = NAN; }
-          bool snr_ok = std::isnan(snr) || snr >= id(closest_min_snr);
-          if (!std::isnan(dist) && dist > 0 && snr_ok && (std::isnan(frame_closest) || dist < frame_closest)) {
-            frame_closest = dist;
-            frame_closest_snr = snr;
-          }
-          last_frame_ms = millis();
-          if (idx == total) publishClosest();
+          if (idx == 1) report_targets.clear();
+          if (!std::isnan(dist) && dist > 0 && (std::isnan(snr) || snr >= id(target_min_snr)))
+            report_targets.push_back({dist, snr});
+          last_report_ms = millis();
+          if (idx == total) updateTrack();
         }
         if (line.substr(0, 6) == "$JYRPO" && id(mmwave_sensor).state == 0) {
           publishSwitch("mmwave_sensor", 1);

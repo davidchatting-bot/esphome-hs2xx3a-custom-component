@@ -9,12 +9,14 @@ substitutions:
   # Seconds between $JYRPO target reports (leapMMW setUartOutput par4: 0.025-1500);
   # the sensor also reports immediately when targets change.
   target_output_period: "2"
-  # Closest target (closest_target_distance / closest_target_SNR), computed once per
-  # complete report from all targets.
-  closest_publish_interval: 0.5s   # at most one update per interval to Home Assistant
-  closest_median_window: "1"       # median of the last N reports; 1 = no smoothing
-  closest_min_snr: "0"             # ignore targets below this signal-to-noise; 0 = keep all
-  closest_timeout_ms: "5000"       # no report for this long = no target (shows unknown)
+  # One tracked target (tracked_target_distance / tracked_target_SNR), updated once per
+  # complete report: starts on the nearest target, then follows it.
+  track_gate_m: "0.6"              # largest move per report still counted as the same target (m)
+  track_hold: "5"                  # reports without the target inside the gate before restarting on the nearest
+  target_publish_interval: 0.5s    # at most one update per interval to Home Assistant
+  target_median_window: "1"        # median of the last N reports; 1 = no smoothing
+  target_min_snr: "0"              # ignore targets below this signal-to-noise; 0 = keep all
+  target_timeout_ms: "5000"        # no report for this long = no target (shows unknown)
 
 esphome:
   name: ${device_name}
@@ -83,24 +85,24 @@ binary_sensor:
     
 sensor:      
   - platform: template
-    name: closest_target_distance
-    id: closest_target_distance
+    name: tracked_target_distance
+    id: tracked_target_distance
     unit_of_measurement: m
     device_class: distance
     state_class: measurement
     accuracy_decimals: 2
     update_interval: never     # published by the parser, once per report
     filters:
-      - throttle: ${closest_publish_interval}
+      - throttle: ${target_publish_interval}
 
   - platform: template
-    name: closest_target_SNR
-    id: closest_target_snr
+    name: tracked_target_SNR
+    id: tracked_target_snr
     state_class: measurement
     accuracy_decimals: 2
     update_interval: never
     filters:
-      - throttle: ${closest_publish_interval}
+      - throttle: ${target_publish_interval}
 
   - platform: template
     name: target_1_distance_m
@@ -165,7 +167,7 @@ interval:
       - lambda: 'id(leapmmw_component)->loop();'
   - interval: 1s
     then:
-      - lambda: 'expireClosest();'
+      - lambda: 'expireTrack();'
 
 switch:
   - platform: safe_mode
@@ -371,15 +373,21 @@ button:
       - switch.turn_on: mmwave_sensor
 
 globals:
-  - id: closest_median_window
+  - id: target_median_window
     type: int
-    initial_value: '${closest_median_window}'
-  - id: closest_min_snr
+    initial_value: '${target_median_window}'
+  - id: target_min_snr
     type: float
-    initial_value: '${closest_min_snr}'
-  - id: closest_timeout_ms
+    initial_value: '${target_min_snr}'
+  - id: target_timeout_ms
     type: int
-    initial_value: '${closest_timeout_ms}'
+    initial_value: '${target_timeout_ms}'
+  - id: track_gate_m
+    type: float
+    initial_value: '${track_gate_m}'
+  - id: track_hold
+    type: int
+    initial_value: '${track_hold}'
   - id: leapmmw_autostart_done
     type: bool
     restore_value: true
