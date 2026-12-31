@@ -18,6 +18,40 @@ void publishTarget(std::string idx, float dist, float snr) {
     }
   }
 };
+// Closest target, computed once per complete $JYRPO frame (one line per target;
+// the frame ends at the line whose target number equals the target count).
+static float frame_closest = NAN, frame_closest_snr = NAN;
+static uint32_t last_frame_ms = 0;
+static bool closest_cleared = true;
+static std::vector<float> closest_history;   // for the optional median
+
+static void publishClosest() {
+  float d = frame_closest;
+  if (std::isnan(d)) {                         // every target filtered out
+    closest_history.clear();
+  } else {
+    closest_history.push_back(d);
+    while ((int) closest_history.size() > std::max(1, id(closest_median_window))) closest_history.erase(closest_history.begin());
+    std::vector<float> sorted = closest_history;
+    std::sort(sorted.begin(), sorted.end());
+    size_t n = sorted.size();
+    d = (n % 2) ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0f;
+  }
+  id(closest_target_distance).publish_state(d);
+  id(closest_target_snr).publish_state(std::isnan(frame_closest) ? NAN : frame_closest_snr);
+  closest_cleared = false;
+}
+
+// Called periodically: no $JYRPO frame for a while means no targets (the sensor sends nothing then).
+static void expireClosest() {
+  if (!closest_cleared && millis() - last_frame_ms > (uint32_t) id(closest_timeout_ms)) {
+    closest_history.clear();
+    id(closest_target_distance).publish_state(NAN);
+    id(closest_target_snr).publish_state(NAN);
+    closest_cleared = true;
+  }
+}
+
 static void clearTargets () {
   for(int i = 1 ; i < 9; i++) {
     std::stringstream ctss;
@@ -121,6 +155,19 @@ class leapmmw : public Component, public UARTDevice {
             // zero null targets
             for(int i = parse_number<int>(v[0]).value() +1 ; i < 9; i++) publishTarget(to_string(i), 0, 0);
           }
+          // Closest target across the frame (all targets, not just the first four).
+          int total = parse_number<int>(v[0]).value_or(0);
+          int idx = parse_number<int>(v[1]).value_or(0);
+          float dist = parse_number<float>(v[2]).value_or(NAN);
+          float snr = v.size() > 4 ? parse_number<float>(v[4]).value_or(NAN) : NAN;
+          if (idx == 1) { frame_closest = NAN; frame_closest_snr = NAN; }
+          bool snr_ok = std::isnan(snr) || snr >= id(closest_min_snr);
+          if (!std::isnan(dist) && dist > 0 && snr_ok && (std::isnan(frame_closest) || dist < frame_closest)) {
+            frame_closest = dist;
+            frame_closest_snr = snr;
+          }
+          last_frame_ms = millis();
+          if (idx == total) publishClosest();
         }
         if (line.substr(0, 6) == "$JYRPO" && id(mmwave_sensor).state == 0) {
           publishSwitch("mmwave_sensor", 1);
